@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบจัดการการเงิน & วิเคราะห์หนี้</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500&display=swap');
+        body { font-family: 'Kanit', sans-serif; background-color: #f4f7f6; }
+        .card { background: white; border-radius: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+    </style>
+</head>
+<body class="p-4">
+
+    <div class="max-w-md mx-auto">
+        <h1 class="text-2xl font-bold text-center text-blue-600 mb-6">บันทึกรายรับ-รายจ่าย</h1>
+
+        <div class="card p-4 mb-6 grid grid-cols-2 gap-4 text-center">
+            <div class="bg-green-100 p-3 rounded-lg">
+                <p class="text-sm text-green-600">รายรับรวม</p>
+                <p id="totalIncome" class="text-xl font-bold text-green-700">0</p>
+            </div>
+            <div class="bg-red-100 p-3 rounded-lg">
+                <p class="text-sm text-red-600">รายจ่ายรวม</p>
+                <p id="totalExpense" class="text-xl font-bold text-red-700">0</p>
+            </div>
+            <div class="bg-blue-100 p-3 rounded-lg col-span-2">
+                <p class="text-sm text-blue-600">เงินเก็บคงเหลือ</p>
+                <p id="balance" class="text-2xl font-bold text-blue-700">0</p>
+            </div>
+        </div>
+
+        <div class="card p-6 mb-6">
+            <div class="mb-4">
+                <label class="block text-sm font-medium mb-1">ประเภท</label>
+                <select id="type" class="w-full border p-2 rounded" onchange="toggleCategory()">
+                    <option value="income">รายรับ (+)</option>
+                    <option value="expense">รายจ่าย (-)</option>
+                    <option value="debt">ชำระหนี้/หนี้สิน (-)</option>
+                </select>
+            </div>
+
+            <div class="mb-4">
+                <label class="block text-sm font-medium mb-1">หมวดหมู่</label>
+                <select id="category" class="w-full border p-2 rounded">
+                    </select>
+            </div>
+
+            <div class="mb-4">
+                <label class="block text-sm font-medium mb-1">จำนวนเงิน</label>
+                <input type="number" id="amount" class="w-full border p-2 rounded" placeholder="0.00">
+            </div>
+
+            <button onclick="addData()" class="w-full bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition">บันทึกรายการ</button>
+        </div>
+
+        <div class="card p-4 mb-6">
+            <h3 class="font-bold mb-3 border-b pb-2">รายการล่าสุด</h3>
+            <div id="history" class="space-y-2 max-h-60 overflow-y-auto">
+                </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+            <button onclick="sendTelegram('daily')" class="bg-orange-500 text-white py-2 rounded-lg text-sm">ส่งสรุปรายวัน (Telegram)</button>
+            <button onclick="sendTelegram('monthly')" class="bg-indigo-600 text-white py-2 rounded-lg text-sm">ส่งสรุปรายเดือน (Telegram)</button>
+        </div>
+        
+        <p class="text-center text-gray-400 text-xs mt-4">ตั้งค่า API Telegram ใน Code ก่อนใช้งาน</p>
+    </div>
+
+    <script>
+        // --- การตั้งค่า Telegram (นำโทเค็นของคุณมาใส่ที่นี่) ---
+        const TG_BOT_TOKEN = '8259382184:AAGx_Hvfv0XlSEqHpLbkaItMN_9h0ppZ6DU'; 
+        const TG_CHAT_ID = '8047952744';
+
+        let transactions = JSON.parse(localStorage.getItem('money_records')) || [];
+
+        const categories = {
+            income: ['เงินเดือน', 'ขายของ', 'โบนัส', 'อื่นๆ'],
+            expense: ['ค่าน้ำมันรถ', 'ค่าข้าว', 'ค่ากาแฟ', 'ค่าซ่อมรถ', 'ค่าไฟฟ้าบ้าน', 'ค่าเน็ตบ้าน', 'ค่าเน็ตมือถือ', 'อื่นๆ'],
+            debt: ['ผ่อนของ Shopee', 'SLoan Shopee', 'อิออน (AEON)', 'เมืองไทยลิสซิ่ง', 'เงินทันเด้อ', 'บัตรเครดิต']
+        };
+
+        function toggleCategory() {
+            const type = document.getElementById('type').value;
+            const catSelect = document.getElementById('category');
+            catSelect.innerHTML = categories[type].map(c => `<option value="${c}">${c}</option>`).join('');
+        }
+
+        function addData() {
+            const type = document.getElementById('type').value;
+            const category = document.getElementById('category').value;
+            const amount = parseFloat(document.getElementById('amount').value);
+            const date = new Date().toISOString().split('T')[0];
+
+            if (!amount || amount <= 0) return alert('กรุณากรอกจำนวนเงิน');
+
+            transactions.push({ type, category, amount, date, timestamp: new Date().getTime() });
+            localStorage.setItem('money_records', JSON.stringify(transactions));
+            
+            document.getElementById('amount').value = '';
+            updateUI();
+        }
+
+        function updateUI() {
+            const history = document.getElementById('history');
+            let income = 0, expense = 0;
+
+            history.innerHTML = transactions.slice().reverse().map(t => {
+                const isIncome = t.type === 'income';
+                if (isIncome) income += t.amount;
+                else expense += t.amount;
+
+                return `
+                    <div class="flex justify-between text-sm border-b pb-1">
+                        <span>${t.category} <br><small class="text-gray-400">${t.date}</small></span>
+                        <span class="${isIncome ? 'text-green-600' : 'text-red-600'} font-bold">
+                            ${isIncome ? '+' : '-'}${t.amount.toLocaleString()}
+                        </span>
+                    </div>
+                `;
+            }).join('');
+
+            document.getElementById('totalIncome').innerText = income.toLocaleString();
+            document.getElementById('totalExpense').innerText = expense.toLocaleString();
+            document.getElementById('balance').innerText = (income - expense).toLocaleString();
+        }
+
+        async function sendTelegram(mode) {
+            const today = new Date().toISOString().split('T')[0];
+            const currentMonth = today.substring(0, 7);
+            
+            let filtered = transactions.filter(t => mode === 'daily' ? t.date === today : t.date.startsWith(currentMonth));
+            
+            let sumIn = 0, sumOut = 0, debtDetails = "";
+            filtered.forEach(t => {
+                if (t.type === 'income') sumIn += t.amount;
+                else {
+                    sumOut += t.amount;
+                    if (t.type === 'debt') debtDetails += `\n- ${t.category}: ${t.amount}`;
+                }
+            });
+
+            const message = `📌 สรุปยอด${mode === 'daily' ? 'รายวัน' : 'รายเดือน'}\n` +
+                            `📅 ประจำวันที่: ${mode === 'daily' ? today : currentMonth}\n` +
+                            `-------------------\n` +
+                            `💰 รายรับ: +${sumIn.toLocaleString()} บาท\n` +
+                            `💸 รายจ่าย: -${sumOut.toLocaleString()} บาท\n` +
+                            `⚖️ คงเหลือ: ${(sumIn - sumOut).toLocaleString()} บาท\n` +
+                            `-------------------\n` +
+                            `🚨 รายการหนี้สิน:${debtDetails || ' ไม่มีรายการ'}`;
+
+            const url = `https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage?chat_id=${TG_CHAT_ID}&text=${encodeURIComponent(message)}`;
+            
+            try {
+                await fetch(url);
+                alert('ส่งข้อมูลเข้า Telegram สำเร็จ!');
+            } catch (e) {
+                alert('ล้มเหลว! กรุณาตรวจสอบ Token และ Chat ID');
+            }
+        }
+
+        // Initialize
+        toggleCategory();
+        updateUI();
+    </script>
+</body>
+</html>
